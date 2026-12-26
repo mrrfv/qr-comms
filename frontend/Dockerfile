@@ -1,13 +1,14 @@
 # Build stage
-FROM docker.io/denoland/deno:latest AS build
+FROM docker.io/node:26-alpine AS build
 WORKDIR /app
-COPY package*.json deno.lock ./
+RUN npm install -g pnpm@12
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN pnpm install --frozen-lockfile
 COPY . .
 
 ARG WS_BASE_URL=/ws
 ENV PUBLIC_WS_BASE_URL=$WS_BASE_URL
-RUN deno install --frozen
-RUN deno task build # sveltekit build using adapter-static -> output in build
+RUN pnpm build # sveltekit build using adapter-static -> output in build
 
 # Runtime stage
 FROM docker.io/nginx:stable-alpine-slim AS runtime
