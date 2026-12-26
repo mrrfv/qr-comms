@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { decryptWithSharedKey, encryptWithSharedKey, exportSharedKey } from '$lib/crypto';
-	import { PUBLIC_WS_BASE_URL } from '$env/static/public';
+	import { decryptWithSharedKey, encryptWithSharedKey, exportSharedKey } from '#lib/crypto.js';
+	import { PUBLIC_WS_BASE_URL } from '$app/env/public';
 	import { onMount } from 'svelte';
 
 	interface Message {
