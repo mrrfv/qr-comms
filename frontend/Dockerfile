@@ -6,6 +6,7 @@ COPY . .
 
 ARG WS_BASE_URL=/ws
 ENV PUBLIC_WS_BASE_URL=$WS_BASE_URL
+RUN deno install --frozen
 RUN deno task build # sveltekit build using adapter-static -> output in build
 
 # Runtime stage
