@@ -1,5 +1,5 @@
 <script>
-	import { exportSharedKey } from '$lib/crypto';
+	import { exportSharedKey } from '#lib/crypto.js';
 	import { onMount } from 'svelte';
 
 	// @ts-expect-error There are no type declarations for svelte-qrcode
