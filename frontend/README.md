@@ -6,19 +6,21 @@ The web UI for QR Comms, built using SvelteKit.
 
 ### Prerequisites
 
-- A JavaScript runtime, like Deno or Node.js
+- Node.js 22.17 or newer
+- [pnpm](https://pnpm.io/installation)
 - QR Comms backend
 
 ### Local development
 
 1. Clone the repository, navigate to `frontend`.
-2. Run `deno task dev` with the `PUBLIC_WS_BASE_URL` environment variable set to the URL of your backend server, e.g.:
+2. Install dependencies with `pnpm install`.
+3. Run `pnpm dev` with the `PUBLIC_WS_BASE_URL` environment variable set to the URL of your backend server, e.g.:
 
 ```bash
-PUBLIC_WS_BASE_URL="ws://127.0.0.1:3005/ws" deno task dev
+PUBLIC_WS_BASE_URL="ws://127.0.0.1:3005/ws" pnpm dev
 ```
 
-3. Build with `deno task build`, setting the same variable.
+4. Build with `pnpm build`, setting the same variable.
 
 ### Docker/Podman deployment
 
