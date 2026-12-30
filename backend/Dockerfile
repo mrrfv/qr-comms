@@ -14,7 +14,7 @@ COPY src src/
 RUN rustup target add x86_64-unknown-linux-musl
 
 # Run cargo build to compile the application's code.
-RUN cargo build --release --target x86_64-unknown-linux-musl
+RUN cargo build --release --locked --target x86_64-unknown-linux-musl
 
 # Stage 2: Runner
 FROM alpine:latest AS runner
