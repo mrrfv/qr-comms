@@ -44,6 +44,7 @@ The application is configured via environment variables. You can set these in a 
 | `MAX_MESSAGE_SIZE` | Max size of a single WebSocket message (in bytes). | `65536` (64KB) |
 | `RATE_LIMIT_BURST` | Maximum burst of messages allowed per connection. | `10` |
 | `RATE_LIMIT_PER_SECOND` | Number of messages allowed per second per connection. | `5` |
+| `IDLE_TIMEOUT_SECONDS` | Close a connection when no message was sent or received for this long. | `600` |
 
 ## API Reference
 

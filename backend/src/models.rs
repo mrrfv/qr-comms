@@ -4,12 +4,17 @@ use futures::channel::mpsc::Sender;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
+use tokio::time::timeout;
 use tracing::{error, info};
 use uuid::Uuid;
 
 pub type ChannelId = Uuid;
 pub type ParticipantId = usize;
+
+/// How long a participant may take to accept a message before they count as disconnected.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 // Represents app configuration.
 #[derive(Clone, Deserialize)]
@@ -22,6 +27,8 @@ pub struct AppConfig {
     pub rate_limit_burst: u32,
     #[serde(default = "default_rate_limit_per_second")]
     pub rate_limit_per_second: u32,
+    #[serde(default = "default_idle_timeout_seconds")]
+    pub idle_timeout_seconds: u64,
 }
 
 fn default_max_message_size() -> usize {
@@ -34,6 +41,10 @@ fn default_rate_limit_burst() -> u32 {
 
 fn default_rate_limit_per_second() -> u32 {
     5
+}
+
+fn default_idle_timeout_seconds() -> u64 {
+    10 * 60
 }
 
 /// Represents a single participant in a channel.
@@ -92,12 +103,21 @@ impl Channel {
 
         for participant in &mut self.participants {
             // Only send to others, not back to the original sender
-            if participant.id != from_participant_id
-                && let Err(e) = participant.sender.send(message.clone()).await
-            {
+            if participant.id == from_participant_id {
+                continue;
+            }
+            // The channel stays locked while we wait, so a participant who stops reading must not
+            // be able to hold it forever.
+            let failure =
+                match timeout(SEND_TIMEOUT, participant.sender.send(message.clone())).await {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e.to_string()),
+                    Err(_) => Some("timed out".to_string()),
+                };
+            if let Some(failure) = failure {
                 error!(
                     "Error sending message to participant {}: {}",
-                    participant.id, e
+                    participant.id, failure
                 );
                 // If sending fails, assume the participant is disconnected and mark them for removal.
                 disconnected_ids.push(participant.id);

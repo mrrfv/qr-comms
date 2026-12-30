@@ -9,9 +9,16 @@ use futures::{SinkExt, StreamExt};
 use tracing::{debug, error, info, warn};
 
 use crate::AppState;
-use crate::models::ChannelId;
+use crate::models::{ChannelId, SEND_TIMEOUT};
 use governor::{Quota, RateLimiter};
 use std::num::NonZeroU32;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::{Instant, timeout};
+
+/// Messages waiting for one participant. Together with the maximum message size this bounds the
+/// memory a participant who doesn't read can take up.
+const SEND_BUFFER_MESSAGES: usize = 16;
 
 /// Handler for the WebSocket upgrade request.
 pub async fn websocket_handler(
@@ -28,7 +35,10 @@ pub async fn websocket_handler(
         }
     };
 
+    // Frames are buffered whole before the message size is checked, and their own limit is 16 MB
+    // by default.
     ws.max_message_size(state.config.max_message_size)
+        .max_frame_size(state.config.max_message_size)
         .on_upgrade(move |socket| handle_websocket(socket, channel_id, state))
 }
 
@@ -40,7 +50,7 @@ pub async fn handle_websocket(socket: WebSocket, channel_id: ChannelId, state: A
     let (mut sender_ws, mut receiver_ws) = socket.split();
 
     // Create a Multi-Producer, Single-Consumer (mpsc) channel for this specific connection.
-    let (tx, mut rx) = mpsc::channel::<Message>(100); // Buffer size of 100 messages
+    let (tx, mut rx) = mpsc::channel::<Message>(SEND_BUFFER_MESSAGES);
     let mut tx_clone = tx.clone();
 
     // Try to add this participant's sender to the channel manager.
@@ -70,14 +80,20 @@ pub async fn handle_websocket(socket: WebSocket, channel_id: ChannelId, state: A
 
     // Spawn a task to forward messages from our mpsc channel (tx) to the WebSocket sender (sender_ws).
     // This task runs concurrently, allowing other participants to send messages to this client.
-    tokio::spawn(async move {
+    let last_activity = Arc::new(Mutex::new(Instant::now()));
+    let send_activity = last_activity.clone();
+    let mut send_task = tokio::spawn(async move {
         while let Some(msg) = rx.next().await {
+            let is_text = matches!(msg, Message::Text(_));
             if let Err(e) = sender_ws.send(msg).await {
                 error!(
                     "Failed to send message via WebSocket sender for channel {}: {}",
                     channel_id, e
                 );
                 break; // Break the loop if sending fails (e.g., connection closed)
+            }
+            if is_text {
+                *send_activity.lock().unwrap() = Instant::now();
             }
         }
         info!(
@@ -94,11 +110,31 @@ pub async fn handle_websocket(socket: WebSocket, channel_id: ChannelId, state: A
         .allow_burst(NonZeroU32::new(state.config.rate_limit_burst).unwrap_or(NonZeroU32::MIN)),
     );
 
-    // Loop to receive messages from the client via the WebSocket receiver.
-    while let Some(msg) = receiver_ws.next().await {
+    // Loop to receive messages from the client via the WebSocket receiver. Only messages sent or
+    // received count as activity (not pings), so nobody can occupy a channel by doing nothing.
+    let idle_timeout = Duration::from_secs(state.config.idle_timeout_seconds);
+    loop {
+        let idle = last_activity.lock().unwrap().elapsed();
+        if idle >= idle_timeout {
+            info!(
+                "Participant {} in channel {} was idle for too long.",
+                participant_id, channel_id
+            );
+            let _ = tx_clone.try_send(Message::Close(Some(CloseFrame {
+                code: 1000, // Normal Closure
+                reason: "Idle for too long".into(),
+            })));
+            break;
+        }
+        let msg = match timeout(idle_timeout - idle, receiver_ws.next()).await {
+            Ok(Some(msg)) => msg,
+            Ok(None) => break,
+            Err(_) => continue, // Check again: a message may have been delivered meanwhile
+        };
         if let Ok(msg) = msg {
             match msg {
                 Message::Text(text) => {
+                    *last_activity.lock().unwrap() = Instant::now();
                     if rate_limiter.check().is_err() {
                         warn!(
                             "Rate limit exceeded for participant {} in channel {}",
@@ -173,6 +209,12 @@ pub async fn handle_websocket(socket: WebSocket, channel_id: ChannelId, state: A
         .channel_manager
         .remove_participant_from_channel(&channel_id, participant_id)
         .await;
+
+    // Let the send task flush what is left, but don't let a client that stopped reading keep it.
+    drop(tx_clone);
+    if timeout(SEND_TIMEOUT, &mut send_task).await.is_err() {
+        send_task.abort();
+    }
 }
 
 /// Simple healthcheck route.
